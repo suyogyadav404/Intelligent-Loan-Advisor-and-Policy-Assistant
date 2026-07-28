@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ignore system files for MacOS and Windows
+.DS_Store
+Thumbs.db
