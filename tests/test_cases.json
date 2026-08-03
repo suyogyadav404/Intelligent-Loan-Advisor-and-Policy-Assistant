@@ -1,0 +1,185 @@
+{
+  "tool_tests": [
+    {
+      "name": "home_loan_documents",
+      "tool": "get_required_documents",
+      "loan_type": "home",
+      "expected_status": "found",
+      "expected_keys": ["loan_type", "documents_found", "document_requirements", "sources"]
+    },
+    {
+      "name": "business_loan_eligibility",
+      "tool": "check_eligibility",
+      "loan_type": "business",
+      "age": 40,
+      "annual_income": 2200000,
+      "employment_type": "self-employed",
+      "years_employed": 7,
+      "expected_status": "found",
+      "expected_keys": ["eligibility_assessment", "policy_snippets"]
+    },
+    {
+      "name": "personal_loan_interest_rates",
+      "tool": "get_interest_rates_and_fees",
+      "loan_type": "personal",
+      "expected_status": "found",
+      "expected_keys": ["loan_type", "rates_found", "rate_information", "sources"]
+    },
+    {
+      "name": "home_loan_repayment_guidelines",
+      "tool": "get_repayment_guidelines",
+      "loan_type": "home",
+      "expected_status": "found",
+      "expected_keys": ["loan_type", "guidelines_found", "repayment_info", "sources"]
+    },
+    {
+      "name": "available_loan_products",
+      "tool": "get_loan_products",
+      "expected_status": "found",
+      "expected_keys": ["products", "total_products", "product_info"]
+    },
+    {
+      "name": "policy_lookup_question",
+      "tool": "policy_lookup",
+      "query": "What are the KYC requirements for a home loan?",
+      "loan_type": "home",
+      "expected_status": "found",
+      "expected_keys": ["query", "loan_type", "found", "policy_content"]
+    }
+  ],
+  "query_tests": [
+    {
+      "name": "young_professional_personal_loan",
+      "query": "I am 28 years old and earn 12 lakhs per year. Can I get a personal loan and what are the eligibility requirements?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "small_business_loan_amount",
+      "query": "As a small business owner, what is the maximum loan amount I can apply for under the business loan policy?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "first_time_home_buyer_documents",
+      "query": "I'm buying my first home. Which documents do I need to submit for a home loan application?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "loan_type_options",
+      "query": "What types of loans are available for salaried customers?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "personal_loan_rates",
+      "query": "What are the current interest rates and fees for a personal loan?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "home_loan_emi_explanation",
+      "query": "How does EMI repayment work for a home loan and what is the typical tenor?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "education_loan_document_checklist",
+      "query": "Can you tell me the document checklist for an education loan application?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "loan_application_process",
+      "query": "What are the main steps to apply for a loan and how is the application status tracked?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "business_loan_eligibility_check",
+      "query": "I am 42, self-employed with annual revenue of 24 lakhs and 10 years in business. Can I meet the business loan eligibility criteria?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "personal_loan_kyc_requirements",
+      "query": "What KYC documents are required for a personal loan application?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "foreclosure_and_prepayment_penalty",
+      "query": "What are the foreclosure charges and prepayment penalties for loans?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "salary_income_affects_loan",
+      "query": "I earn 8 lakhs per year and am 33 years old. How does my salary affect loan eligibility?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "women_entrepreneur_loan_options",
+      "query": "As a woman entrepreneur, what loan products can I explore and are there any special eligibility conditions?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "co_applicant_required_home_loan",
+      "query": "Do I need a co-applicant for a home loan, and which co-applicant documents are required?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "auto_loan_document_query",
+      "query": "What documents are needed for an auto loan application?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "minimum_salary_personal_loan",
+      "query": "What is the minimum salary requirement for a personal loan?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "education_loan_tenure",
+      "query": "What is the maximum tenure available for an education loan?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "foreclosure_rules_home_loan",
+      "query": "What are the foreclosure rules and charges for a home loan?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    },
+    {
+      "name": "application_status_tracking",
+      "query": "How can I check the status of my loan application?",
+      "expected_status": "found",
+      "expected_response_keys": ["query", "response", "citations", "confidence", "sources", "requires_escalation", "processing_time_ms"],
+      "expected_confidence_min": 0.3
+    }
+  ]
+}

@@ -4,21 +4,34 @@ Configuration module for Intelligent Loan Advisor
 
 import os
 from pathlib import Path
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
+
+try:
+    from pydantic_settings import BaseSettings, SettingsConfigDict
+    HAS_PYDANTIC_SETTINGS = True
+except ImportError:
+    from pydantic import BaseSettings
+    HAS_PYDANTIC_SETTINGS = False
 
 PROJECT_ROOT = Path(__file__).parent.parent
 
 
 class Settings(BaseSettings):
     """Application settings and environment variables"""
-    
-    model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore"
-    )
+
+    if HAS_PYDANTIC_SETTINGS:
+        model_config = SettingsConfigDict(
+            env_file=str(PROJECT_ROOT / ".env"),
+            env_file_encoding="utf-8",
+            case_sensitive=False,
+            extra="ignore"
+        )
+    else:
+        class Config:
+            env_file = str(PROJECT_ROOT / ".env")
+            env_file_encoding = "utf-8"
+            case_sensitive = False
+            extra = "ignore"
     
     # Project Paths
     PROJECT_ROOT: Path = PROJECT_ROOT

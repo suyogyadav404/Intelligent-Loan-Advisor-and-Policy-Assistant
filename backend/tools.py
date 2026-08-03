@@ -4,11 +4,13 @@ Provides structured tools for eligibility checking, document requirements, polic
 """
 
 import logging
+import re
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
-from retriever import PolicyRetriever
-from config import settings
+from .retriever import PolicyRetriever
+from .config import settings
+from .logging_utils import log_tool_call
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=settings.LOG_LEVEL)
@@ -32,6 +34,24 @@ class LoanAdvisorTools:
     def __init__(self):
         """Initialize tools with retriever"""
         self.retriever = PolicyRetriever()
+
+    def _record_tool_result(
+        self,
+        tool_name: str,
+        tool_input: Dict[str, Any],
+        result: ToolResult
+    ) -> ToolResult:
+        log_tool_call(
+            tool_name,
+            tool_input,
+            {
+                "status": result.status,
+                "confidence": result.confidence,
+                "citations": result.citations,
+                "data": result.data,
+            }
+        )
+        return result
     
     def policy_lookup(self, query: str, loan_type: Optional[str] = None) -> ToolResult:
         """
@@ -66,12 +86,16 @@ class LoanAdvisorTools:
             "all_results": search_result
         }
         
-        return ToolResult(
-            tool_name="policy_lookup",
-            status=search_result["status"],
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "policy_lookup",
+            {"query": query, "loan_type": loan_type},
+            ToolResult(
+                tool_name="policy_lookup",
+                status=search_result["status"],
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def check_eligibility(
@@ -122,12 +146,22 @@ class LoanAdvisorTools:
             "policy_snippets": [doc["content"][:300] for doc in search_result.get("documents", [])]
         }
         
-        return ToolResult(
-            tool_name="check_eligibility",
-            status=search_result["status"],
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "check_eligibility",
+            {
+                "loan_type": loan_type,
+                "age": age,
+                "annual_income": annual_income,
+                "employment_type": employment_type,
+                "years_employed": years_employed
+            },
+            ToolResult(
+                tool_name="check_eligibility",
+                status=search_result["status"],
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def get_required_documents(self, loan_type: str) -> ToolResult:
@@ -155,12 +189,16 @@ class LoanAdvisorTools:
             "sources": [c["source_file"] for c in citations]
         }
         
-        return ToolResult(
-            tool_name="get_required_documents",
-            status=search_result["status"],
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "get_required_documents",
+            {"loan_type": loan_type},
+            ToolResult(
+                tool_name="get_required_documents",
+                status=search_result["status"],
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def get_interest_rates_and_fees(self, loan_type: str) -> ToolResult:
@@ -188,12 +226,16 @@ class LoanAdvisorTools:
             "sources": [c["source_file"] for c in citations]
         }
         
-        return ToolResult(
-            tool_name="get_interest_rates_and_fees",
-            status=search_result["status"],
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "get_interest_rates_and_fees",
+            {"loan_type": loan_type},
+            ToolResult(
+                tool_name="get_interest_rates_and_fees",
+                status=search_result["status"],
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def get_repayment_guidelines(self, loan_type: str) -> ToolResult:
@@ -221,12 +263,16 @@ class LoanAdvisorTools:
             "sources": [c["source_file"] for c in citations]
         }
         
-        return ToolResult(
-            tool_name="get_repayment_guidelines",
-            status=search_result["status"],
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "get_repayment_guidelines",
+            {"loan_type": loan_type},
+            ToolResult(
+                tool_name="get_repayment_guidelines",
+                status=search_result["status"],
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def get_loan_products(self) -> ToolResult:
@@ -268,12 +314,16 @@ class LoanAdvisorTools:
             "product_info": [doc["content"][:200] for doc in search_result.get("documents", [])]
         }
         
-        return ToolResult(
-            tool_name="get_loan_products",
-            status="found" if products else "not_found",
-            data=result_data,
-            citations=citations,
-            confidence=confidence
+        return self._record_tool_result(
+            "get_loan_products",
+            {},
+            ToolResult(
+                tool_name="get_loan_products",
+                status="found" if products else "not_found",
+                data=result_data,
+                citations=citations,
+                confidence=confidence
+            )
         )
     
     def escalate_for_human_review(
@@ -306,12 +356,21 @@ class LoanAdvisorTools:
             "action": "HUMAN_REVIEW_REQUIRED"
         }
         
-        return ToolResult(
-            tool_name="escalate_for_human_review",
-            status="escalated",
-            data=result_data,
-            citations=[],
-            confidence=0.0
+        return self._record_tool_result(
+            "escalate_for_human_review",
+            {
+                "reason": reason,
+                "query": query,
+                "tool_name": tool_name,
+                "confidence": confidence
+            },
+            ToolResult(
+                tool_name="escalate_for_human_review",
+                status="escalated",
+                data=result_data,
+                citations=[],
+                confidence=0.0
+            )
         )
 
 
