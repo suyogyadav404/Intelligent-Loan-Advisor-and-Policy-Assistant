@@ -7,13 +7,14 @@ import logging
 import sys
 from pathlib import Path
 
-# Add backend directory to path
-sys.path.insert(0, str(Path(__file__).parent))
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
-from config import settings
-from ingest import DocumentIngestionPipeline
-from retriever import PolicyRetriever
-from tools import LoanAdvisorTools
+from backend.config import settings
+from backend.ingest import DocumentIngestionPipeline
+from backend.retriever import PolicyRetriever
+from backend.tools import LoanAdvisorTools
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(
