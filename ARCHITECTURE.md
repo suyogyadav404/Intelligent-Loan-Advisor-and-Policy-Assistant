@@ -1,4 +1,4 @@
-# Intelligent Loan Advisor - Architecture
+# Intelligent Loan Advisor - Architecture Before Backend Restructuring
 
 ## System Architecture Overview
 
@@ -14,10 +14,12 @@
            │ HTTP
            ▼
 ┌──────────────────────────────────────────────────────────────┐
-│         FastAPI Backend (backend/agent.py)                  │
+│         FastAPI Backend (backend/agent.py)                   │
 │                                                              │
-│  POST /query          GET /products       GET /stats        │
-│  GET /health          GET /docs                             │
+│  • FastAPI app instantiation                                │
+│  • LoanAdvisorAgent class (business logic)                  │
+│  • Global `agent` instance shared across route handlers      │
+│  • POST /query   GET /products   GET /stats   GET /health    │
 └──────────┬───────────────────────────────────────────────────┘
            │
       ┌────┴──────────────────────────────────┐
@@ -25,11 +27,13 @@
       ▼                                       ▼
 ┌──────────────────┐              ┌──────────────────────┐
 │   LLM Provider   │              │  Policy Retriever    │
-│                  │              │                      │
-│ • OpenAI GPT-4   │              │ • Semantic Search    │
-│ • AWS Bedrock    │              │ • Citation Tracking  │
-│ • Vertex AI      │              │ • Confidence Score   │
-└──────────────────┘              └──────────┬───────────┘
+│                  │              │  (backend/retriever.py)│
+│ • Azure OpenAI   │              │                      │
+│ • OpenAI GPT-4   │              │ • Hybrid Search      │
+│ • AWS Bedrock    │              │   (Vector + BM25)    │
+│ • Vertex AI      │              │ • Citation Tracking  │
+└──────────────────┘              │ • Confidence Score   │
+                                   └──────────┬───────────┘
                                              │
                                     ┌────────▼──────────┐
                                     │  Vector Database   │
@@ -38,9 +42,9 @@
                                     │ Collection:        │
                                     │ loan_policies      │
                                     │                    │
-                                    │ • ~500 chunks      │
-                                    │ • Embeddings       │
-                                    │ • Metadata         │
+                                    │ • Chunks           │
+                                    │ • Embeddings        │
+                                    │ • Metadata          │
                                     └────────┬───────────┘
                                              │
                                     ┌────────▼──────────┐
@@ -63,6 +67,10 @@
 
 ### Query Processing Flow
 
+Identical logical flow to the current architecture — this part of the system
+was never file-path-dependent, it's just that all the code lived in
+`backend/agent.py`, `backend/retriever.py`, and `backend/tools.py` directly.
+
 ```
 User Query
     │
@@ -77,6 +85,7 @@ User Query
            ▼
 ┌─────────────────────────┐
 │  Policy Retriever       │
+│  (retriever.py)         │
 │  • Search embeddings    │
 │  • Filter by threshold  │
 │  • Calculate similarity │
@@ -136,7 +145,7 @@ User Query
 
 ## RAG Pipeline
 
-### Ingestion Pipeline
+### Ingestion Pipeline (backend/ingest.py)
 
 ```
 PDF Files (data/pdfs/)
@@ -155,14 +164,14 @@ PDF Files (data/pdfs/)
 │ • RecursiveCharacterSplitter │
 │ • Size: 1000 chars           │
 │ • Overlap: 100 chars         │
-│ • ~500 total chunks          │
 └──────────┬───────────────────┘
            │
            ▼
 ┌──────────────────────────────┐
 │ Step 3: Generate Embeddings  │
-│ • HuggingFace model          │
-│ • Dimension: 384             │
+│ • Azure OpenAI                │
+│   text-embedding-3-large     │
+│ • Dimension: 3072            │
 │ • Batch processing           │
 └──────────┬───────────────────┘
            │
@@ -181,7 +190,7 @@ PDF Files (data/pdfs/)
 └──────────────────────────────┘
 ```
 
-## Retrieval & Citation System
+## Retrieval & Citation System (backend/retriever.py)
 
 ```
 Query: "What's the loan eligibility?"
@@ -194,9 +203,11 @@ Query: "What's the loan eligibility?"
          │
          ▼
 ┌────────────────────────────────┐
-│ Semantic Similarity Search     │
-│ • Find nearest neighbors       │
-│ • Calculate distances          │
+│ Hybrid Retrieval               │
+│ • Vector: cosine similarity    │
+│ • Keyword: BM25 (rank_bm25)    │
+│ • Weighted score fusion        │
+│ • De-duplicate by content hash │
 │ • Top-K (default: 5)           │
 └────────┬───────────────────────┘
          │
@@ -253,7 +264,7 @@ Query: "What's the loan eligibility?"
 └────────────────────────────────┘
 ```
 
-## Tool Architecture
+## Tool Architecture (backend/tools.py)
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -296,6 +307,32 @@ Query: "What's the loan eligibility?"
                    └─────────────────┘
 ```
 
+## Agent + API Layer (backend/agent.py — monolithic)
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    backend/agent.py                          │
+├─────────────────────────────────────────────────────────────┤
+│  • LoanAdvisorAgent class                                    │
+│      - SYSTEM_PROMPT                                         │
+│      - __init__ (tools, retriever, LLM setup)                 │
+│      - _create_agent_tools()                                  │
+│      - process_query() / answer_with_citations()              │
+│      - get_answer_json()                                      │
+│                                                               │
+│  • Pydantic request/response models (QueryRequest,            │
+│    QueryResponse) defined inline                              │
+│                                                               │
+│  • FastAPI app = FastAPI(...)                                 │
+│      - global `agent` instance (module-level variable)        │
+│      - @app.on_event("startup") -> agent = LoanAdvisorAgent()  │
+│      - POST /query, GET /health, GET /products, GET /stats     │
+│                                                               │
+│  • if __name__ == "__main__": uvicorn.run(...)                │
+└─────────────────────────────────────────────────────────────┘
+```
+
+
 ## Configuration & Monitoring
 
 ### Settings Hierarchy
@@ -319,171 +356,4 @@ Query: "What's the loan eligibility?"
 └──────────────────────────┘
 ```
 
-### Monitoring Points
 
-```
-Request → Query Logging
-    ├─ Query text
-    ├─ User context
-    ├─ Timestamp
-    └─ Request ID
-            │
-            ▼
-        Processing
-    ├─ Time taken
-    ├─ Documents retrieved
-    └─ Confidence score
-            │
-            ▼
-        Response Logging
-    ├─ Response text
-    ├─ Citations
-    ├─ Escalation status
-    └─ Performance metrics
-```
-
-## Responsible AI Components
-
-```
-┌────────────────────────────────────────────────┐
-│  Responsible AI Control Layer                  │
-└────────────────────────────────────────────────┘
-         │          │          │          │
-         ▼          ▼          ▼          ▼
-    ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐
-    │Citation│ │Confidence│Access│Human
-    │Tracking│ │Scoring  │Control│Review
-    │        │ │        │      │
-    │Every   │ │0-1 score│Role-based│Auto-
-    │response│ │with     │logging   │escalate
-    │has     │ │threshold│         │risky
-    │sources │ │for      │         │cases
-    │+ page  │ │action   │         │
-    └────────┘ └────────┘ └────────┘ └────────┘
-         │          │          │          │
-         └────────────┬────────────────────┘
-                      │
-              ┌───────▼────────┐
-              │  Safe Response │
-              │  Trustworthy   │
-              │  Auditable     │
-              └────────────────┘
-```
-
-## Deployment Architecture
-
-### Container Setup
-
-```
-┌─────────────────────────────────────────────┐
-│            Docker Container                 │
-│                                             │
-│  ┌───────────────────────────────────────┐ │
-│  │  FastAPI Application (Port 8000)      │ │
-│  │                                       │ │
-│  │  ├─ Agent                             │ │
-│  │  ├─ Tools                             │ │
-│  │  ├─ Retriever                         │ │
-│  │  └─ Embeddings                        │ │
-│  └───────────────────────────────────────┘ │
-│                                             │
-│  ┌───────────────────────────────────────┐ │
-│  │  Vector Store (Chroma)                │ │
-│  │  /app/vectorstore/                    │ │
-│  └───────────────────────────────────────┘ │
-│                                             │
-│  ┌───────────────────────────────────────┐ │
-│  │  PDF Documents (Data)                 │ │
-│  │  /app/data/pdfs/                      │ │
-│  └───────────────────────────────────────┘ │
-│                                             │
-│  ┌───────────────────────────────────────┐ │
-│  │  Logs & Metrics                       │ │
-│  │  /app/logs/                           │ │
-│  └───────────────────────────────────────┘ │
-└─────────────────────────────────────────────┘
-         │
-         ├─ Port 8000: API
-         ├─ Volume: /vectorstore
-         ├─ Volume: /data
-         └─ Volume: /logs
-```
-
-### Cloud Deployment Options
-
-```
-┌──────────────────────────────────────────────────────────┐
-│              Cloud Deployment (Any Platform)             │
-├──────────────────────────────────────────────────────────┤
-│                                                          │
-│  ┌────────────────┐  ┌────────────────┐  ┌────────────┐ │
-│  │  Streamlit UI  │  │  Monitoring    │  │  Logging   │ │
-│  │  (Streamlit    │  │  Dashboard     │  │  System    │ │
-│  │   Cloud)       │  │  (Prometheus)  │  │  (CloudLog)│ │
-│  └────────────────┘  └────────────────┘  └────────────┘ │
-│         │                  │                    │        │
-│         └──────────────────┼────────────────────┘        │
-│                            │                             │
-│                   ┌────────▼────────┐                   │
-│                   │  Load Balancer  │                   │
-│                   │  (Auto-scaling) │                   │
-│                   └────────┬────────┘                   │
-│                            │                             │
-│          ┌─────────────────┼─────────────────┐          │
-│          │                 │                 │          │
-│    ┌─────▼─────┐    ┌─────▼─────┐    ┌─────▼─────┐   │
-│    │  API Pod  │    │  API Pod  │    │  API Pod  │   │
-│    │  Instance │    │  Instance │    │  Instance │   │
-│    └─────┬─────┘    └─────┬─────┘    └─────┬─────┘   │
-│          │                 │                 │         │
-│          └─────────────────┼─────────────────┘         │
-│                            │                           │
-│                   ┌────────▼────────┐                  │
-│                   │  Vector Store   │                  │
-│                   │  (Managed DB)   │                  │
-│                   └────────────────┘                   │
-│                                                        │
-│    Options:                                           │
-│    • AWS: ECS/Fargate + RDS                          │
-│    • Google: Cloud Run + Vertex AI                    │
-│    • Azure: Container Instances + Cosmos DB           │
-│                                                        │
-└──────────────────────────────────────────────────────────┘
-```
-
-## Key Design Decisions
-
-1. **Modular Architecture**
-   - Separation of concerns
-   - Easy to test and maintain
-   - Independent scaling
-
-2. **RAG over Fine-tuning**
-   - Faster updates when policies change
-   - Better traceability (citations)
-   - No training data collection needed
-
-3. **Chroma Vector DB**
-   - Lightweight and embeddable
-   - Easy to persist and version
-   - Good for development and testing
-
-4. **HuggingFace Embeddings**
-   - Free and open source
-   - No API costs
-   - Fast local inference
-
-5. **FastAPI**
-   - High performance
-   - Built-in documentation
-   - Easy integration
-
-6. **Citation Tracking**
-   - Compliance requirement
-   - Trust building
-   - Audit trail
-
-7. **Confidence Scoring**
-   - Transparent to users
-   - Risk management
-   - Automatic escalation
