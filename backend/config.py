@@ -4,34 +4,21 @@ Configuration module for Intelligent Loan Advisor
 
 import os
 from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
-
-try:
-    from pydantic_settings import BaseSettings, SettingsConfigDict
-    HAS_PYDANTIC_SETTINGS = True
-except ImportError:
-    from pydantic import BaseSettings
-    HAS_PYDANTIC_SETTINGS = False
 
 PROJECT_ROOT = Path(__file__).parent.parent
 
 
 class Settings(BaseSettings):
     """Application settings and environment variables"""
-
-    if HAS_PYDANTIC_SETTINGS:
-        model_config = SettingsConfigDict(
-            env_file=str(PROJECT_ROOT / ".env"),
-            env_file_encoding="utf-8",
-            case_sensitive=False,
-            extra="ignore"
-        )
-    else:
-        class Config:
-            env_file = str(PROJECT_ROOT / ".env")
-            env_file_encoding = "utf-8"
-            case_sensitive = False
-            extra = "ignore"
+    
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore"
+    )
     
     # Project Paths
     PROJECT_ROOT: Path = PROJECT_ROOT
@@ -63,9 +50,9 @@ class Settings(BaseSettings):
     VERTEX_LOCATION: str = "us-central1"
     VERTEX_MODEL: str = "gemini-pro"
     
-    # Embeddings Settings
-    EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
-    EMBEDDING_DIMENSION: int = 384
+    # Embeddings Settings (Azure OpenAI text-embedding-3-large)
+    EMBEDDING_MODEL: str = "text-embedding-3-large"
+    EMBEDDING_DIMENSION: int = 3072
     
     # Vector Store Settings
     VECTORSTORE_TYPE: str = "chroma"  # Options: chroma, pinecone, qdrant
@@ -73,7 +60,11 @@ class Settings(BaseSettings):
     
     # Retrieval Settings
     RETRIEVAL_TOP_K: int = 5
-    SIMILARITY_THRESHOLD: float = 0.3  # Recalibrated for cosine similarity with MiniLM embeddings
+    SIMILARITY_THRESHOLD: float = 0.3  # Recalibrated to match observed text-embedding-3-large query-vs-passage cosine scores
+
+    # Hybrid Search Settings (vector + BM25 keyword search)
+    ENABLE_HYBRID_SEARCH: bool = True
+    HYBRID_VECTOR_WEIGHT: float = 0.6  # Weight given to vector similarity vs BM25 when combining scores (0-1)
     
     # API Settings
     API_HOST: str = "0.0.0.0"
@@ -87,7 +78,7 @@ class Settings(BaseSettings):
     
     # Responsible AI Settings
     REQUIRE_CITATIONS: bool = True
-    MIN_CONFIDENCE_SCORE: float = 0.35  # Recalibrated for cosine similarity with MiniLM embeddings
+    MIN_CONFIDENCE_SCORE: float = 0.45  # Recalibrated to match observed text-embedding-3-large query-vs-passage cosine scores
     ENABLE_HUMAN_REVIEW: bool = True
     MAX_RESPONSE_CONFIDENCE: float = 0.95
     
@@ -102,6 +93,10 @@ class Settings(BaseSettings):
     @property
     def get_azure_endpoint(self) -> Optional[str]:
         return self.AZURE_OPENAI_ENDPOINT or self.AZURE_ENDPOINT
+    
+    @property
+    def get_azure_embeddings_deployment(self) -> str:
+        return self.AZURE_EMBEDDINGS_DEPLOYMENT or self.EMBEDDING_MODEL
 
 
 # Global settings instance

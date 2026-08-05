@@ -6,8 +6,9 @@ langchain-core>=0.1.42
 
 # Vector Store & Embeddings
 chromadb==0.4.24
-sentence-transformers==2.7.0
 pypdf==4.0.1
+sentence-transformers==2.7.0
+rank_bm25==0.2.2
 
 # FastAPI & Web
 fastapi==0.109.0

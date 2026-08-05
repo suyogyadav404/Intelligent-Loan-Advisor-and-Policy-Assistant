@@ -3,12 +3,14 @@ Retriever module for querying the vector store and retrieving relevant documents
 """
 
 import logging
+import re
 from typing import List, Dict, Tuple, Optional
 from dataclasses import dataclass
 
 from langchain_community.vectorstores import Chroma
-from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_openai import AzureOpenAIEmbeddings
 from langchain.schema import Document
+from rank_bm25 import BM25Okapi
 
 from .config import settings
 
@@ -37,11 +39,13 @@ class PolicyRetriever:
         """Initialize the retriever"""
         self.vectorstore_dir = settings.VECTORSTORE_DIR
         
-        # Initialize embeddings
-        logger.info(f"Initializing retriever with embeddings model: {settings.EMBEDDING_MODEL}")
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=settings.EMBEDDING_MODEL,
-            encode_kwargs={"normalize_embeddings": True}
+        # Initialize embeddings (Azure OpenAI text-embedding-3-large)
+        logger.info(f"Initializing retriever with Azure OpenAI embeddings model: {settings.EMBEDDING_MODEL}")
+        self.embeddings = AzureOpenAIEmbeddings(
+            azure_deployment=settings.get_azure_embeddings_deployment,
+            azure_endpoint=settings.get_azure_endpoint,
+            api_key=settings.get_azure_api_key,
+            api_version=settings.AZURE_API_VERSION
         )
         
         # Load vector store
@@ -52,7 +56,155 @@ class PolicyRetriever:
             collection_metadata={"hnsw:space": "cosine"}
         )
         
+        # Build BM25 keyword index for hybrid search (vector + keyword)
+        self.bm25_index = self._build_bm25_index() if settings.ENABLE_HYBRID_SEARCH else None
+        
         logger.info("PolicyRetriever initialized")
+    
+    def _build_bm25_index(self) -> Optional[Dict]:
+        """
+        Build an in-memory BM25 keyword index from every chunk currently stored
+        in the vector store, so hybrid search can combine keyword matching with
+        semantic similarity.
+        
+        Returns:
+            Dict with "bm25" (BM25Okapi instance) and "docs" (aligned Document list),
+            or None if the collection is empty or indexing fails
+        """
+        try:
+            raw = self.vectorstore.get(include=["documents", "metadatas"])
+            texts = raw.get("documents") or []
+            metadatas = raw.get("metadatas") or []
+            
+            if not texts:
+                logger.warning("Vector store is empty; BM25 keyword index disabled")
+                return None
+            
+            docs = [
+                Document(page_content=text, metadata=meta or {})
+                for text, meta in zip(texts, metadatas)
+            ]
+            tokenized_corpus = [self._tokenize(doc.page_content) for doc in docs]
+            bm25 = BM25Okapi(tokenized_corpus)
+            
+            logger.info(f"Built BM25 keyword index from {len(docs)} chunks")
+            return {"bm25": bm25, "docs": docs}
+        except Exception as e:
+            logger.warning(f"Failed to build BM25 index, hybrid search will fall back to vector-only: {e}")
+            return None
+    
+    @staticmethod
+    def _tokenize(text: str) -> List[str]:
+        """Simple lowercase alphanumeric tokenizer for BM25"""
+        return re.findall(r"[a-z0-9]+", text.lower())
+    
+    @staticmethod
+    def _doc_key(doc: Document) -> str:
+        """Stable identity key for a chunk, used to merge/dedupe results across retrievers"""
+        return (
+            doc.metadata.get("content_hash")
+            or doc.metadata.get("chunk_id")
+            or doc.page_content[:200]
+        )
+    
+    @staticmethod
+    def _minmax_normalize(scores: Dict[str, float]) -> Dict[str, float]:
+        """Rescale a dict of scores to the 0-1 range so vector and BM25 scores are comparable"""
+        if not scores:
+            return {}
+        values = list(scores.values())
+        lo, hi = min(values), max(values)
+        if hi - lo < 1e-9:
+            return {key: 1.0 for key in scores}
+        return {key: (value - lo) / (hi - lo) for key, value in scores.items()}
+    
+    @staticmethod
+    def _dedupe_by_content(results: List[Tuple[Document, float]]) -> List[Tuple[Document, float]]:
+        """Remove duplicate/near-duplicate chunks, keeping the first (highest-scored) occurrence"""
+        seen = set()
+        deduped = []
+        for doc, score in results:
+            key = doc.metadata.get("content_hash") or doc.page_content
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append((doc, score))
+        return deduped
+    
+    def retrieve_hybrid(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        vector_weight: Optional[float] = None
+    ) -> List[Tuple[Document, float]]:
+        """
+        Retrieve documents using a hybrid of vector similarity and BM25 keyword
+        matching, then merge/dedupe/rank by a weighted combined score. This
+        catches queries that rely on exact keywords/terms (e.g. specific loan
+        types, numbers) that pure embedding similarity can sometimes miss.
+        
+        Args:
+            query: Search query
+            top_k: Number of results to return
+            vector_weight: Weight (0-1) given to vector similarity vs BM25 score
+            
+        Returns:
+            List of (Document, combined_score) tuples, sorted descending, deduped
+        """
+        if top_k is None:
+            top_k = settings.RETRIEVAL_TOP_K
+        if vector_weight is None:
+            vector_weight = settings.HYBRID_VECTOR_WEIGHT
+        
+        if not self.bm25_index:
+            # No BM25 index available (empty collection or build failure) - vector-only
+            return self.retrieve_with_scores(query, top_k=top_k)
+        
+        fetch_k = max(top_k * 4, 20)
+        
+        # Vector candidates (Chroma returns distance; convert to similarity)
+        vector_hits = self.vectorstore.similarity_search_with_score(query, k=fetch_k)
+        vector_scores: Dict[str, float] = {}
+        doc_lookup: Dict[str, Document] = {}
+        for doc, distance in vector_hits:
+            key = self._doc_key(doc)
+            vector_scores[key] = 1 - distance
+            doc_lookup[key] = doc
+        
+        # BM25 keyword candidates
+        bm25 = self.bm25_index["bm25"]
+        bm25_docs = self.bm25_index["docs"]
+        query_tokens = self._tokenize(query)
+        raw_bm25_scores = bm25.get_scores(query_tokens)
+        top_bm25_idx = sorted(
+            range(len(raw_bm25_scores)), key=lambda i: raw_bm25_scores[i], reverse=True
+        )[:fetch_k]
+        
+        bm25_scores: Dict[str, float] = {}
+        for i in top_bm25_idx:
+            if raw_bm25_scores[i] <= 0:
+                continue  # skip non-matching docs, don't force zero-relevance chunks into the mix
+            doc = bm25_docs[i]
+            key = self._doc_key(doc)
+            bm25_scores[key] = raw_bm25_scores[i]
+            doc_lookup.setdefault(key, doc)
+        
+        # Normalize each score set to 0-1 so they're comparable, then combine
+        vector_norm = self._minmax_normalize(vector_scores)
+        bm25_norm = self._minmax_normalize(bm25_scores)
+        
+        all_keys = set(vector_norm) | set(bm25_norm)
+        combined = []
+        for key in all_keys:
+            v_score = vector_norm.get(key, 0.0)
+            b_score = bm25_norm.get(key, 0.0)
+            combined_score = vector_weight * v_score + (1 - vector_weight) * b_score
+            combined.append((doc_lookup[key], combined_score))
+        
+        combined.sort(key=lambda pair: pair[1], reverse=True)
+        deduped = self._dedupe_by_content(combined)
+        
+        return deduped[:top_k]
     
     def retrieve_documents(
         self, 
@@ -121,7 +273,7 @@ class PolicyRetriever:
             (doc, 1 - distance) for doc, distance in results
         ]
         
-        return results_with_similarity
+        return self._dedupe_by_content(results_with_similarity)
     
     def format_citations(self, documents: List[Document]) -> List[Dict[str, str]]:
         """
@@ -174,9 +326,16 @@ class PolicyRetriever:
             return 0.0
         
         if scores:
-            # Average similarity score of top results
-            avg_score = sum(scores[:min(3, len(scores))]) / min(3, len(scores))
-            return min(avg_score, settings.MAX_RESPONSE_CONFIDENCE)
+            # Weight the top result more heavily so one or two weaker
+            # runner-up matches don't drag down an otherwise strong top hit
+            top_scores = scores[:min(3, len(scores))]
+            if len(top_scores) == 1:
+                weighted_score = top_scores[0]
+            elif len(top_scores) == 2:
+                weighted_score = 0.65 * top_scores[0] + 0.35 * top_scores[1]
+            else:
+                weighted_score = 0.5 * top_scores[0] + 0.3 * top_scores[1] + 0.2 * top_scores[2]
+            return min(weighted_score, settings.MAX_RESPONSE_CONFIDENCE)
         
         # Default confidence based on number of relevant docs
         confidence = min(len(documents) / settings.RETRIEVAL_TOP_K, settings.MAX_RESPONSE_CONFIDENCE)
@@ -199,8 +358,11 @@ class PolicyRetriever:
         """
         logger.info(f"Executing comprehensive search for: {query}")
         
-        # Retrieve documents with scores
-        results_with_scores = self.retrieve_with_scores(query)
+        # Retrieve documents with scores (hybrid vector + BM25 keyword search when enabled)
+        if settings.ENABLE_HYBRID_SEARCH:
+            results_with_scores = self.retrieve_hybrid(query)
+        else:
+            results_with_scores = self.retrieve_with_scores(query)
         
         documents = [doc for doc, _ in results_with_scores]
         scores = [score for _, score in results_with_scores]

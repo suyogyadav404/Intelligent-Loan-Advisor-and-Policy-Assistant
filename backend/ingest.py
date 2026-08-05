@@ -11,10 +11,10 @@ import hashlib
 from langchain_community.document_loaders import PyPDFLoader
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import Chroma
-from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_openai import AzureOpenAIEmbeddings
 from langchain.schema import Document
 
-from .config import settings
+from config import settings
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=settings.LOG_LEVEL)
@@ -33,11 +33,13 @@ class DocumentIngestionPipeline:
         # Create vectorstore directory if it doesn't exist
         self.vectorstore_dir.mkdir(parents=True, exist_ok=True)
         
-        # Initialize embeddings
-        logger.info(f"Loading embeddings model: {settings.EMBEDDING_MODEL}")
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=settings.EMBEDDING_MODEL,
-            encode_kwargs={"normalize_embeddings": True}
+        # Initialize embeddings (Azure OpenAI text-embedding-3-large)
+        logger.info(f"Loading Azure OpenAI embeddings model: {settings.EMBEDDING_MODEL}")
+        self.embeddings = AzureOpenAIEmbeddings(
+            azure_deployment=settings.get_azure_embeddings_deployment,
+            azure_endpoint=settings.get_azure_endpoint,
+            api_key=settings.get_azure_api_key,
+            api_version=settings.AZURE_API_VERSION
         )
         
         # Initialize vector store

@@ -11,7 +11,6 @@ from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 from dataclasses import asdict
 
-from langchain.agents import AgentType, initialize_agent
 from langchain.tools import Tool
 from langchain_openai import ChatOpenAI, AzureChatOpenAI
 from langchain.schema import HumanMessage, SystemMessage
@@ -31,13 +30,13 @@ class LoanAdvisorAgent:
     AI Agent for intelligent loan advising
     Uses LLM with structured tools and citation tracking
     """
-    
+
     SYSTEM_PROMPT = SYSTEM_PROMPT
-    
+
     def __init__(self):
         """Initialize the agent"""
         logger.info("Initializing Loan Advisor Agent...")
-        
+
         # Initialize tools
         self.tools_handler = LoanAdvisorTools()
         self.retriever = PolicyRetriever()
@@ -51,12 +50,15 @@ class LoanAdvisorAgent:
             if azure_api_key and azure_endpoint:
                 os.environ["AZURE_OPENAI_API_KEY"] = azure_api_key
                 os.environ["AZURE_OPENAI_ENDPOINT"] = azure_endpoint
+            
                 self.llm = AzureChatOpenAI(
                     deployment_name=settings.AZURE_DEPLOYMENT_NAME,
                     api_version=settings.AZURE_API_VERSION,
                     azure_endpoint=azure_endpoint,
                     api_key=azure_api_key,
-                    temperature=settings.OPENAI_TEMPERATURE
+                    temperature=1,
+                    max_completion_tokens=3000,
+                    timeout=60,
                 )
                 self.llm_ready = True
             else:
@@ -72,15 +74,15 @@ class LoanAdvisorAgent:
                 self.llm_ready = True
             else:
                 logger.warning("OpenAI API key is not configured or is empty; LLM functionality is disabled.")
-        
-        # Create tool definitions for the agent
+
+        # Create tool definitions (kept for potential future agent-executor use)
         self.agent_tools = self._create_agent_tools()
-        
+
         logger.info("Loan Advisor Agent initialized successfully")
-    
+
     def _create_agent_tools(self) -> List[Tool]:
         """Create tool definitions for the LLM agent"""
-        
+
         tools = [
             Tool(
                 name="policy_lookup",
@@ -125,15 +127,14 @@ class LoanAdvisorAgent:
                 description="Get repayment terms and EMI guidelines for a loan"
             ),
         ]
-        
+
         return tools
-    
+
     def _tool_wrapper(self, func, *args, **kwargs) -> str:
         """Wrap tool execution to return JSON string"""
         try:
             result = func(*args, **kwargs) if args or kwargs else func()
-            
-            # Convert ToolResult to dict for JSON serialization
+
             if isinstance(result, ToolResult):
                 result_dict = {
                     "tool_name": result.tool_name,
@@ -197,88 +198,6 @@ class LoanAdvisorAgent:
                 if re.search(regex, normalized):
                     return tool_name
         return None
-
-    def _format_tool_response(self, tool_result: ToolResult, query: str) -> str:
-        name = tool_result.tool_name
-        data = tool_result.data
-        citations = tool_result.citations or []
-        if name == "check_eligibility":
-            assessment = data.get("eligibility_assessment", {})
-            inputs = assessment.get("provided_criteria", {})
-            policy_found = assessment.get("policy_found", False)
-            if not policy_found:
-                return (
-                    "I could not find a matching eligibility policy for your requested loan type. "
-                    "Please verify the loan type and provide additional details or consult the underwriting team."
-                )
-
-            if not all(inputs.values()):
-                missing = [key for key, value in inputs.items() if not value]
-                return (
-                    "I found eligibility policy information, but I need more details to complete the assessment. "
-                    f"Please provide: {', '.join(missing)}."
-                )
-
-            return (
-                f"I found relevant eligibility criteria for a {assessment.get('loan_type', 'loan')} loan. "
-                "Based on the inputs you shared, there is no obvious disqualification in the policy search. "
-                "Final approval still requires full underwriting review, documentation checks, and verification of the details provided."
-            )
-
-        if name == "get_required_documents":
-            loan_type = data.get("loan_type", "loan")
-            docs = data.get("document_requirements", [])
-            if not docs:
-                return f"I could not find required document guidance for a {loan_type} loan in the policy documents."
-            first_docs = docs[:2]
-            formatted = "\n\n".join(first_docs)
-            return (
-                f"For a {loan_type} loan, the policy documents recommend these essential items:\n\n{formatted}\n\n"
-                "Please review the full checklist in the source documents."
-            )
-
-        if name == "get_interest_rates_and_fees":
-            loan_type = data.get("loan_type", "loan")
-            rates = data.get("rate_information", [])
-            if not rates:
-                return f"I did not find interest rate or fee information for {loan_type} loans in the policy content."
-            return (
-                f"I found policy information about {loan_type} loan fees and rates. "
-                f"Here is the first summary passage:\n\n{rates[0][:400]}\n\n"
-                "Please consult the detailed policy document for exact numbers and conditions."
-            )
-
-        if name == "get_repayment_guidelines":
-            loan_type = data.get("loan_type", "loan")
-            guidelines = data.get("repayment_info", [])
-            if not guidelines:
-                return f"I could not locate repayment guidance for {loan_type} loans in the policy documents."
-            return (
-                f"I found repayment and EMI guidance for {loan_type} loans. "
-                f"Summary from policy: {guidelines[0][:400]}\n\n"
-                "Review the policy documents for the complete repayment terms and tenor details."
-            )
-
-        if name == "get_loan_products":
-            products = data.get("products", [])
-            if not products:
-                return "I could not identify available loan products from the policy documents."
-            return (
-                "I found these loan products in the policy knowledge base:\n" + 
-                "\n".join(f"- {product}" for product in products)
-            )
-
-        if name == "policy_lookup":
-            content = data.get("policy_content", [])
-            if not content:
-                return "I could not locate the exact policy section requested. Please try a more specific query."
-            preview = content[0][:500]
-            return (
-                f"I found relevant policy guidance. Here is the main excerpt:\n\n{preview}\n\n"
-                "Refer to the source documents for full policy details."
-            )
-
-        return "I processed your request with a specialized tool and returned the most relevant policy-based information."
 
     def _parse_eligibility_inputs(self, query: str) -> Dict[str, Optional[Any]]:
         normalized = query.lower()
@@ -350,34 +269,89 @@ class LoanAdvisorAgent:
 
         return None
 
+    # ------------------------------------------------------------------
+    # LLM synthesis (replaces the old template-only _format_tool_response)
+    # ------------------------------------------------------------------
+    def _format_tool_response(self, tool_result: ToolResult) -> List[str]:
+        """Pull the raw text passages out of a ToolResult regardless of which
+        tool produced it, so we can feed them to the LLM as context."""
+        data = tool_result.data
+        for key in (
+            "policy_content", "document_requirements", "rate_information",
+            "repayment_info", "product_info"
+        ):
+            if key in data and data[key]:
+                return data[key]
+        if "eligibility_assessment" in data:
+            req = data["eligibility_assessment"].get("policy_requirements")
+            return [req] if req else []
+        return []
+
+    def _synthesize_answer(
+        self,
+        query: str,
+        passages: List[str],
+        citations: List[Dict[str, str]],
+        user_context: Optional[Dict[str, Any]],
+        fallback_text: str
+    ) -> str:
+        """Call the LLM to turn raw retrieved passages into a natural-language
+        answer. Falls back to fallback_text if the LLM isn't available or the
+        call fails for any reason."""
+        if not self.llm_ready or not passages:
+            return fallback_text
+
+        try:
+            context_blocks = []
+            for i, passage in enumerate(passages[:5]):
+                source = citations[i]["source_file"] if i < len(citations) else "Unknown"
+                page = citations[i].get("page_number", "N/A") if i < len(citations) else "N/A"
+                context_blocks.append(f"[Source: {source}, Page {page}]\n{passage}")
+            context_text = "\n\n".join(context_blocks)
+
+            context_addition = f"\nContext: {json.dumps(user_context)}" if user_context else ""
+
+            user_prompt = (
+                f"Question: {query}{context_addition}\n\n"
+                f"Relevant policy excerpts:\n{context_text}\n\n"
+                "Based ONLY on the excerpts above, write a clear, well-organized answer "
+                "to the question. Use bullet points where helpful, and cite sources inline "
+                "using the format [Source: filename.pdf, Page X]. If the excerpts don't "
+                "fully answer the question, say so explicitly."
+            )
+
+            llm_response = self.llm.invoke([
+                SystemMessage(content=self.SYSTEM_PROMPT),
+                HumanMessage(content=user_prompt)
+            ])
+            return llm_response.content
+
+        except Exception as e:
+            logger.error(f"LLM synthesis failed, falling back: {e}")
+            return fallback_text
+
     def process_query(
-        self, 
+        self,
         query: str,
         user_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Process a user query and return answer with citations
-        
+
         Args:
             query: User question
             user_context: Optional context about the user (e.g., role, loan type of interest)
-            
+
         Returns:
             Dictionary with answer, citations, and metadata
         """
         logger.info(f"Processing query: {query}")
-        
-        # Add timestamp
+
         processing_start = datetime.now()
-        
-        # Prepare context message
-        context_addition = ""
-        if user_context:
-            context_addition = f"\nContext: {json.dumps(user_context)}"
-        
+
         tool_result = self._run_tool_for_query(query)
         search_results = self.retriever.search(query)
-        
+
         response = {
             "query": query,
             "status": search_results.get("status", "unknown"),
@@ -401,13 +375,26 @@ class LoanAdvisorAgent:
                 "data": tool_result.data,
                 "citations": tool_result.citations,
             }
-            response["response"] = self._format_tool_response(tool_result, query)
             response["status"] = tool_result.status
+
             if tool_result.status != "found":
                 response["requires_escalation"] = True
                 response["escalation_reason"] = "Tool returned no matching policy results"
+                response["response"] = (
+                    "I could not find a matching policy answer for this request in the "
+                    "knowledge base. Please rephrase your question or escalate to a "
+                    "senior officer for confirmation."
+                )
+            else:
+                passages = self._format_tool_response(tool_result)
+                fallback_text = (
+                    "\n\n".join(passages[:3]) if passages else
+                    "I found a policy match but could not extract readable content from it."
+                )
+                response["response"] = self._synthesize_answer(
+                    query, passages, tool_result.citations, user_context, fallback_text
+                )
         else:
-            # Check if we have sufficient confidence
             if search_results["status"] == "not_found":
                 response["response"] = (
                     "I couldn't find the information you're looking for in the policy documents. "
@@ -423,54 +410,36 @@ class LoanAdvisorAgent:
                 response["requires_escalation"] = True
                 response["escalation_reason"] = f"Low confidence: {response['confidence']:.2f}"
             else:
-                answer_parts = []
-                for i, doc in enumerate(search_results.get("documents", [])[:3]):
-                    answer_parts.append(doc["content"])
-                response["response"] = "\n\n".join(answer_parts)
+                docs = search_results.get("documents", [])[:5]
+                passages = [d["content"] for d in docs]
+                fallback_parts = [d["content"] for d in docs[:3]]
+                fallback_text = "\n\n".join(fallback_parts)
                 if response["citations"]:
-                    citation_text = "\n\nSources:\n"
-                    for citation in response["citations"][:3]:
-                        citation_text += f"• {citation['source_file']} (Page {citation['page_number']})\n"
-                    response["response"] += citation_text
+                    fallback_text += "\n\nSources:\n" + "\n".join(
+                        f"• {c['source_file']} (Page {c['page_number']})"
+                        for c in response["citations"][:3]
+                    )
+                response["response"] = self._synthesize_answer(
+                    query, passages, response["citations"], user_context, fallback_text
+                )
 
         processing_end = datetime.now()
         response["processing_time_ms"] = (processing_end - processing_start).total_seconds() * 1000
         log_rag_request(query, user_context, search_results, response)
-        
+
         logger.info(f"Query processed. Confidence: {response['confidence']:.2f}, "
                    f"Time: {response['processing_time_ms']:.2f}ms")
-        
+
         return response
-    
+
     def answer_with_citations(self, query: str) -> str:
-        """
-        Generate answer with embedded citations (for user display)
-        
-        Args:
-            query: User question
-            
-        Returns:
-            Formatted answer string with citations
-        """
         result = self.process_query(query)
-        
         answer = result["response"]
-        
         if result["requires_escalation"]:
             answer += f"\n\n⚠️ [This query requires manual review: {result['escalation_reason']}]"
-        
         return answer
-    
+
     def get_answer_json(self, query: str) -> Dict[str, Any]:
-        """
-        Get answer in JSON format (for API responses)
-        
-        Args:
-            query: User question
-            
-        Returns:
-            JSON-serializable dictionary with all information
-        """
         return self.process_query(query)
 
 
