@@ -221,13 +221,3 @@ For more help, see [backend/README.md](backend/README.md#troubleshooting)
 - **Backend Docs**: [backend/README.md](backend/README.md)
 - **API Reference**: Run `python agent.py` then visit `http://localhost:8000/docs`
 
-## 👥 Team
-
-| Member | Email |
-| :--- | :--- |
-| Member 1 | akashkumarmuratlal.yadav@wipro.com |
-| Member 2 | akshay.singh1@wipro.com |
-| Member 3 | mohammad.arshad2@wipro.com |
-| Member 4 | suyogvijayyadav.yadav@wipro.com |
-| Member 5 | babuprasanth.s@wipro.com |
-| Member 6 | manisankar.k1@wipro.com |
